@@ -90,6 +90,29 @@ if run 2>/dev/null; then ng "フォルダの置き先で成功した"; fi
 if [ -d "$site/style.css" ] && [ -z "$(ls -A "$site/style.css")" ]; then ok "置き先がフォルダなら、中へ置かずに止まる"; else ng "フォルダの中へ置いた"; fi
 rmdir "$site/style.css" && run
 
+# 7b. ファイルとフォルダが入れ替わる版（guide → guide/index.html → guide）でも進む
+echo '<p>g</p>' > guide && push guide-file && run
+git rm -q guide && mkdir guide && echo '<p>g2</p>' > guide/index.html && push guide-dir && run
+[ "$(cat "$site/guide/index.html")" = '<p>g2</p>' ] || ng "ファイルからフォルダへ替わらない"
+git rm -rq guide && echo '<p>g3</p>' > guide && push guide-file2 && run
+if [ "$(cat "$site/guide")" = '<p>g3</p>' ]; then ok "ファイルとフォルダが入れ替わる版でも進む"; else ng "フォルダからファイルへ替わらない"; fi
+git rm -q guide && push no-guide && run
+
+# 7c. 途中で止まった版で置いた物も、次の回で取り消せる（置く前に一覧へ記録している）
+mkdir "$site/zz.html" && echo mine > "$site/zz.html/keep" # zz.html は、一覧に無いフォルダ（触らない物）
+echo '<p>aa</p>' > aa.html && echo '<p>zz</p>' > zz.html && push aa-zz
+if run 2>/dev/null; then ng "置き先がフォルダなのに成功した"; fi
+[ -f "$site/aa.html" ] || ng "aa.html が先に置かれていない（試しの前提が違う）"
+git rm -q aa.html zz.html && push no-aa-zz && run
+if [ ! -e "$site/aa.html" ] && [ "$(cat "$site/zz.html/keep")" = mine ]; then ok "途中で止まった版で置いた物も、次の回で取り消す"; else ng "途中で置いた物が残った"; fi
+rm -r "$site/zz.html"
+
+# 7d. 名前に改行があるファイルを含む版は、置き場に触る前に断る
+echo '<p>v5</p>' > index.html && printf 'x' > "$(printf 'a\nb.html')" && push newline
+if run 2>/dev/null; then ng "改行の名前で成功した"; fi
+if [ "$(cat "$site/index.html")" = '<p>v2</p>' ] && [ ! -e "$site/a" ] && [ ! -e "$site/b.html" ]; then ok "改行のある名前の版は、置き場に触らない"; else ng "改行のある名前の版で置き場を変えた"; fi
+git rm -q "$(printf 'a\nb.html')" && echo '<p>v2</p>' > index.html && push no-newline && run
+
 # 8. シンボリックリンクのある版は置かない（前の版のまま・失敗で終わる）
 echo '<p>v4</p>' > index.html && ln -s /etc/passwd leak.html && push link
 if run 2>/dev/null; then ng "リンクのある版で成功した"; fi
