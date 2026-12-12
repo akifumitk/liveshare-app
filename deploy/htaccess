@@ -1,0 +1,17 @@
+# https://liveshare.bli.co.jp/ の設定。サーバーの deploy/pull.sh が、置き場の .htaccess として置く。
+# 置き場は、会社サイトの公開フォルダ（~/bli.co.jp/public_html/）の中にあるので、会社サイトの .htaccess がここにも効く。
+# 会社サイトの設定のうち、このページに合わない物を、ここで打ち消す。
+
+# 書き換えの決まり（RewriteRule）は、ここで RewriteEngine を書くと、親の物は効かなくなる。
+# http で来たとき・bli.co.jp/liveshare.bli.co.jp/ のように別の名前で来たときは、https://liveshare.bli.co.jp/ の同じページへ回す。
+# SSL の確認用（/.well-known/）は回さない。
+RewriteEngine On
+RewriteCond %{REQUEST_URI} !^/\.well-known/
+RewriteCond %{HTTP_HOST} !^liveshare\.bli\.co\.jp$ [NC,OR]
+RewriteCond %{HTTPS} !on
+RewriteRule ^(.*)$ https://liveshare.bli.co.jp/$1 [R=301,L]
+
+# 会社サイトは「検索に出さない」ヘッダを付けている。サポートと規約は公開のページなので、ここでは外す。
+# （Header は、ふだんの表と always の表を別に持つので、両方から外す）
+Header unset X-Robots-Tag
+Header always unset X-Robots-Tag
