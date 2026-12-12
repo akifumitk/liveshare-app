@@ -44,6 +44,7 @@ cmp -s "$site/.htaccess" "$here/htaccess" || ng ".htaccess が deploy/htaccess �
 [ "$(cat "$site/.well-known/a")" = keep ] && [ "$(cat "$site/.user.ini")" = ini ] && [ "$(cat "$site/someone.html")" = mine ] || ng "一覧に無い物を変えた"
 [ "$(perm "$site/index.html")" = 644 ] && [ "$(perm "$site/.htaccess")" = 644 ] || ng "権限が 644 でない"
 [ -z "$(find "$site" -name '.liveshare-tmp.*')" ] || ng "一時ファイルが残った"
+[ "$(lines)" = 1 ] || ng "初めて置いたのに、ログが 1 行になっていない"
 ok "一覧のファイルだけを置き、ほかの物には触らない（umask 077 でも 644）"
 
 # 3. 同じ版なら何もしない（秒をまたいでも、ログが増えず、ファイルの時刻も変わらない）
@@ -57,7 +58,7 @@ rm "$site/terms.html"; echo 'BODY{}' > "$site/style.css"
 echo other > "$w/other" && rm "$site/.htaccess" && ln -s "$w/other" "$site/.htaccess"
 run
 if [ "$(cat "$site/index.html")" = '<p>index v2</p>' ] && [ -f "$site/terms.html" ] && [ "$(cat "$site/style.css")" = 'body{}' ] &&
-  [ ! -L "$site/.htaccess" ] && [ "$(cat "$w/other")" = other ]; then ok "新しい版を置き、崩された物も元に戻す"; else ng "元に戻らない"; fi
+  [ ! -L "$site/.htaccess" ] && cmp -s "$site/.htaccess" "$here/htaccess" && [ "$(cat "$w/other")" = other ]; then ok "新しい版を置き、崩された物も元に戻す"; else ng "元に戻らない"; fi
 
 # 5. 一覧のファイルが欠けた版・リンクになった版は、何も置かない（前の版のまま・失敗で終わる）
 echo '<p>index v3</p>' > index.html && git rm -q terms.html && push no-terms
@@ -89,7 +90,9 @@ if [ -z "$(ls -A "$w/elsewhere")" ]; then ok "置き場がリンク・置き先�
 rm "$site" && mv "$w/site-real" "$site"
 
 # 8. 一覧から外したファイル（REMOVED）は、置き場から消す
-sed 's/^REMOVED=()$/REMOVED=(someone.html)/' "$here/pull.sh" > "$w/pull-removed.sh"
+# 試し用の写しで、REMOVED の配列の宣言のすぐ後に someone.html を足す（すでに行があっても効く）
+sed 's/^REMOVED=(/REMOVED=(someone.html /' "$here/pull.sh" > "$w/pull-removed.sh"
+grep -q '^REMOVED=(someone.html ' "$w/pull-removed.sh" || ng "試し用の写しに someone.html を足せなかった"
 script="$w/pull-removed.sh" run
 if [ ! -e "$site/someone.html" ] && [ "$(cat "$site/.user.ini")" = ini ]; then ok "一覧から外したファイルだけを消す"; else ng "消し方が違う"; fi
 echo "すべて通った"
