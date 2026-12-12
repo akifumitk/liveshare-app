@@ -53,6 +53,11 @@ rm "$w/liveshare.bli.co.jp/index.html"; run; if [ -f "$w/liveshare.bli.co.jp/ind
 # 5b. index.html 以外（規約など）が 1 つだけ消されても、同じ版のまま置き直す
 rm "$w/liveshare.bli.co.jp/style.css"; run; if [ -f "$w/liveshare.bli.co.jp/style.css" ]; then ok "規約などが 1 つ消されても置き直す"; else ng "style.css が消されたまま"; fi
 
+# 5b2. 大きさと時刻を同じにしたまま中身だけ書き換えられても、元に戻す（--checksum）
+f="$w/liveshare.bli.co.jp/style.css"; orig="$(cat "$f")"; touch -r "$f" "$w/ref"
+printf '%s\n' "$(printf '%s' "$orig" | tr '[:lower:]' '[:upper:]')" > "$f"; touch -r "$w/ref" "$f"
+run; if [ "$(cat "$f")" = "$orig" ]; then ok "中身だけ書き換えられても元に戻す"; else ng "書き換えられたまま"; fi
+
 # 5c. 相対パスの置き場は断る（何も消さない）
 if (cd "$w/liveshare.bli.co.jp" && LS_SITE_DIR=. bash "$here/pull.sh" 2>/dev/null); then ng "相対パスで動いた"; fi
 if [ -d "$w/clone/.git" ] && [ -f "$w/clone/deploy/pull.sh" ]; then ok "相対パスの置き場は断る"; else ng "相対パスで作業フォルダを消した"; fi
