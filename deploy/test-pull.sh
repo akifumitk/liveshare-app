@@ -9,9 +9,10 @@ trap 'rm -rf "$w"' EXIT
 h="$w/home"
 site="$h/bli.co.jp/public_html/liveshare.bli.co.jp"
 log="$h/liveshare-app-deploy.log"
+script="$here/pull.sh"
 ok() { echo "ok：$1"; }
 ng() { echo "NG：$1" >&2; exit 1; }
-run() { HOME="$h" bash "$here/pull.sh"; }
+run() { HOME="$h" bash "$script"; }
 lines() { if [ -f "$log" ]; then wc -l < "$log" | tr -d ' '; else echo 0; fi; }
 mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1"; }
 perm() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
@@ -22,16 +23,11 @@ git init -q --bare -b main "$w/origin.git"
 git clone -q "$w/origin.git" "$w/src" 2>/dev/null
 cd "$w/src"
 git config user.name t && git config user.email t@example.com
-mkdir deploy .github assets
+mkdir deploy
 cp "$here/pull.sh" "$here/htaccess" deploy/
-echo '<p>v1</p>' > index.html
+for f in index privacy terms; do echo "<p>$f v1</p>" > "$f.html"; done
 echo 'body{}' > style.css
-echo '<p>old</p>' > old.html
-echo '<p>a</p>' > assets/a.html
-echo x > assets/.gitkeep
-echo x > .github/secret.txt
-echo png > default_page.png
-echo '<p>ja</p>' > 'お知らせ.html'
+echo '<p>not listed</p>' > other.html
 push v1
 git clone -q "$w/origin.git" "$h/liveshare-app"
 
@@ -39,82 +35,61 @@ git clone -q "$w/origin.git" "$h/liveshare-app"
 run
 if [ ! -e "$site" ] && [ "$(lines)" = 0 ]; then ok "置き場が無いうちは何もしない"; else ng "置き場が無いのに動いた"; fi
 
-# 2. 置き場ができたら、公開用のファイルだけを 644 で置く。サーバーの物と、一覧に無い物には触らない
-mkdir "$site"
-mkdir "$site/.well-known" && echo keep > "$site/.well-known/a"
-echo ini > "$site/.user.ini"; echo keep > "$site/default_page.png"; echo mine > "$site/someone.html"
+# 2. 置き場ができたら、一覧のファイルだけを 644 で置く。一覧に無い物（サーバーの物など）には触らない
+mkdir "$site" "$site/.well-known" && echo keep > "$site/.well-known/a" && echo ini > "$site/.user.ini" && echo mine > "$site/someone.html"
 (umask 077; run)
-[ "$(cat "$site/index.html")" = '<p>v1</p>' ] && [ -f "$site/assets/a.html" ] && [ -f "$site/お知らせ.html" ] || ng "ページが置かれていない"
+[ "$(cat "$site/index.html")" = '<p>index v1</p>' ] && [ -f "$site/privacy.html" ] && [ -f "$site/terms.html" ] && [ -f "$site/style.css" ] || ng "ページが置かれていない"
 cmp -s "$site/.htaccess" "$here/htaccess" || ng ".htaccess が deploy/htaccess と違う"
-[ ! -e "$site/deploy" ] && [ ! -e "$site/.github" ] && [ ! -e "$site/assets/.gitkeep" ] || ng "出してはいけない物が出た"
-[ "$(cat "$site/default_page.png")" = keep ] && [ "$(cat "$site/.well-known/a")" = keep ] && [ "$(cat "$site/.user.ini")" = ini ] && [ "$(cat "$site/someone.html")" = mine ] || ng "サーバーの物か、一覧に無い物を変えた"
-[ "$(perm "$site/index.html")" = 644 ] && [ "$(perm "$site/assets/a.html")" = 644 ] && [ "$(perm "$site/assets")" = 711 ] || ng "権限が違う"
+[ ! -e "$site/other.html" ] && [ ! -e "$site/deploy" ] || ng "一覧に無い物を置いた"
+[ "$(cat "$site/.well-known/a")" = keep ] && [ "$(cat "$site/.user.ini")" = ini ] && [ "$(cat "$site/someone.html")" = mine ] || ng "一覧に無い物を変えた"
+[ "$(perm "$site/index.html")" = 644 ] && [ "$(perm "$site/.htaccess")" = 644 ] || ng "権限が 644 でない"
 [ -z "$(find "$site" -name '.liveshare-tmp.*')" ] || ng "一時ファイルが残った"
-ok "公開用のファイルだけを置き、ほかの物には触らない（umask 077 でも 644）"
+ok "一覧のファイルだけを置き、ほかの物には触らない（umask 077 でも 644）"
 
 # 3. 同じ版なら何もしない（秒をまたいでも、ログが増えず、ファイルの時刻も変わらない）
 n="$(lines)"; t0="$(mtime "$site/index.html")"
 sleep 1.1; run
 if [ "$(lines)" = "$n" ] && [ "$(mtime "$site/index.html")" = "$t0" ]; then ok "同じ版では何もしない"; else ng "同じ版で置き直した"; fi
 
-# 4. main が進んだら、変わったファイルを置き、リポジトリから消えたファイルだけを消す
-echo '<p>v2</p>' > index.html && git rm -q old.html && push v2
-run
-if [ "$(cat "$site/index.html")" = '<p>v2</p>' ] && [ ! -e "$site/old.html" ] && [ "$(cat "$site/someone.html")" = mine ] && [ "$(cat "$site/.user.ini")" = ini ]; then
-  ok "変わった物を置き、消えた物だけを消す"
-else ng "置き方か消し方が違う"; fi
-
-# 5. 置き場のファイルが消された・中身だけ書き換えられた・リンクに替えられたら、元に戻す（リンク先は触らない）
-rm "$site/style.css"
-echo 'BODY{}' > "$site/assets/a.html"
+# 4. main が進んだら置き直す。置き場で消された・書き換えられた・リンクに替えられた物も元に戻す（リンク先は触らない）
+echo '<p>index v2</p>' > index.html && push v2
+rm "$site/terms.html"; echo 'BODY{}' > "$site/style.css"
 echo other > "$w/other" && rm "$site/.htaccess" && ln -s "$w/other" "$site/.htaccess"
 run
-if [ -f "$site/style.css" ] && [ "$(cat "$site/assets/a.html")" = '<p>a</p>' ] && [ ! -L "$site/.htaccess" ] && [ "$(cat "$w/other")" = other ]; then
-  ok "消された・書き換えられた・リンクに替えられた物を元に戻す"
-else ng "元に戻らない"; fi
+if [ "$(cat "$site/index.html")" = '<p>index v2</p>' ] && [ -f "$site/terms.html" ] && [ "$(cat "$site/style.css")" = 'body{}' ] &&
+  [ ! -L "$site/.htaccess" ] && [ "$(cat "$w/other")" = other ]; then ok "新しい版を置き、崩された物も元に戻す"; else ng "元に戻らない"; fi
 
-# 6. 置き場や、その中のフォルダがリンクに替わっていたら、リンクの先に書かない・消さない
-mv "$site/assets" "$w/assets-real" && mkdir "$w/elsewhere" && echo keep > "$w/elsewhere/a.html" && ln -s "$w/elsewhere" "$site/assets"
-echo '<p>a2</p>' > assets/a.html && push v3
-if run 2>/dev/null; then ng "リンクのフォルダで成功した"; fi
-if [ "$(cat "$w/elsewhere/a.html")" = keep ]; then ok "中のフォルダがリンクなら、その先に書かない"; else ng "リンクの先に書いた"; fi
-rm "$site/assets" && mv "$w/assets-real" "$site/assets"
-mv "$site" "$w/site-real" && ln -s "$w/elsewhere" "$site"
-if run 2>/dev/null; then ng "リンクの置き場で成功した"; fi
-if [ "$(ls "$w/elsewhere")" = a.html ]; then ok "置き場がリンクなら止まる"; else ng "リンクの置き場に書いた"; fi
-rm "$site" && mv "$w/site-real" "$site" && run
+# 5. 一覧のファイルが欠けた版・リンクになった版は、何も置かない（前の版のまま・失敗で終わる）
+echo '<p>index v3</p>' > index.html && git rm -q terms.html && push no-terms
+if run 2>/dev/null; then ng "欠けた版で成功した"; fi
+[ "$(cat "$site/index.html")" = '<p>index v2</p>' ] || ng "欠けた版で index.html を置いた"
+git rm -q style.css && ln -s /etc/passwd style.css && echo '<p>terms</p>' > terms.html && push link
+if run 2>/dev/null; then ng "リンクの版で成功した"; fi
+if [ "$(cat "$site/index.html")" = '<p>index v2</p>' ] && [ "$(cat "$site/style.css")" = 'body{}' ]; then ok "欠けた版・リンクの版は何も置かない"; else ng "欠けた版・リンクの版で置いた"; fi
+rm style.css && echo 'body{}' > style.css && push fixed && run
 
-# 7. 置き先が同じ名前のフォルダに替わっていたら、その中へ置かずに止まる
+# 6. 一時ファイルの中身が確かめられなければ、公開せずに止まる
+mkdir "$w/bin" && real_cp="$(command -v cp)"
+# shellcheck disable=SC2016  # 偽の cp の中身なので、$@ などはそのままの文字で書く
+printf '#!/bin/bash\n"%s" "$@" && for a; do :; done && case "$a" in *.liveshare-tmp.*) : > "$a" ;; esac\n' "$real_cp" > "$w/bin/cp" # 一時ファイルを空にする偽の cp
+chmod +x "$w/bin/cp"
+echo '<p>index v4</p>' > index.html && push v4
+if PATH="$w/bin:$PATH" run 2>/dev/null; then ng "中身の違う一時ファイルで成功した"; fi
+if [ "$(cat "$site/index.html")" = '<p>index v3</p>' ] && [ -z "$(find "$site" -name '.liveshare-tmp.*')" ]; then ok "一時ファイルの中身が違えば、公開せずに止まる"; else ng "壊れた一時ファイルを公開した"; fi
+run
+
+# 7. 置き場がリンク・置き先がフォルダなら、その先や中へは置かずに止まる
 rm "$site/style.css" && mkdir "$site/style.css"
 if run 2>/dev/null; then ng "フォルダの置き先で成功した"; fi
-if [ -d "$site/style.css" ] && [ -z "$(ls -A "$site/style.css")" ]; then ok "置き先がフォルダなら、中へ置かずに止まる"; else ng "フォルダの中へ置いた"; fi
+[ -z "$(ls -A "$site/style.css")" ] || ng "フォルダの中へ置いた"
 rmdir "$site/style.css" && run
+mv "$site" "$w/site-real" && mkdir "$w/elsewhere" && ln -s "$w/elsewhere" "$site"
+if run 2>/dev/null; then ng "リンクの置き場で成功した"; fi
+if [ -z "$(ls -A "$w/elsewhere")" ]; then ok "置き場がリンク・置き先がフォルダなら止まる"; else ng "リンクの先に置いた"; fi
+rm "$site" && mv "$w/site-real" "$site"
 
-# 7b. ファイルとフォルダが入れ替わる版（guide → guide/index.html → guide）でも進む
-echo '<p>g</p>' > guide && push guide-file && run
-git rm -q guide && mkdir guide && echo '<p>g2</p>' > guide/index.html && push guide-dir && run
-[ "$(cat "$site/guide/index.html")" = '<p>g2</p>' ] || ng "ファイルからフォルダへ替わらない"
-git rm -rq guide && echo '<p>g3</p>' > guide && push guide-file2 && run
-if [ "$(cat "$site/guide")" = '<p>g3</p>' ]; then ok "ファイルとフォルダが入れ替わる版でも進む"; else ng "フォルダからファイルへ替わらない"; fi
-git rm -q guide && push no-guide && run
-
-# 7c. 途中で止まった版で置いた物も、次の回で取り消せる（置く前に一覧へ記録している）
-mkdir "$site/zz.html" && echo mine > "$site/zz.html/keep" # zz.html は、一覧に無いフォルダ（触らない物）
-echo '<p>aa</p>' > aa.html && echo '<p>zz</p>' > zz.html && push aa-zz
-if run 2>/dev/null; then ng "置き先がフォルダなのに成功した"; fi
-[ -f "$site/aa.html" ] || ng "aa.html が先に置かれていない（試しの前提が違う）"
-git rm -q aa.html zz.html && push no-aa-zz && run
-if [ ! -e "$site/aa.html" ] && [ "$(cat "$site/zz.html/keep")" = mine ]; then ok "途中で止まった版で置いた物も、次の回で取り消す"; else ng "途中で置いた物が残った"; fi
-rm -r "$site/zz.html"
-
-# 7d. 名前に改行があるファイルを含む版は、置き場に触る前に断る
-echo '<p>v5</p>' > index.html && printf 'x' > "$(printf 'a\nb.html')" && push newline
-if run 2>/dev/null; then ng "改行の名前で成功した"; fi
-if [ "$(cat "$site/index.html")" = '<p>v2</p>' ] && [ ! -e "$site/a" ] && [ ! -e "$site/b.html" ]; then ok "改行のある名前の版は、置き場に触らない"; else ng "改行のある名前の版で置き場を変えた"; fi
-git rm -q "$(printf 'a\nb.html')" && echo '<p>v2</p>' > index.html && push no-newline && run
-
-# 8. シンボリックリンクのある版は置かない（前の版のまま・失敗で終わる）
-echo '<p>v4</p>' > index.html && ln -s /etc/passwd leak.html && push link
-if run 2>/dev/null; then ng "リンクのある版で成功した"; fi
-if [ ! -e "$site/leak.html" ] && [ "$(cat "$site/index.html")" = '<p>v2</p>' ]; then ok "シンボリックリンクのある版は置かない"; else ng "リンクのある版を置いた"; fi
+# 8. 一覧から外したファイル（REMOVED）は、置き場から消す
+sed 's/^REMOVED=()$/REMOVED=(someone.html)/' "$here/pull.sh" > "$w/pull-removed.sh"
+script="$w/pull-removed.sh" run
+if [ ! -e "$site/someone.html" ] && [ "$(cat "$site/.user.ini")" = ini ]; then ok "一覧から外したファイルだけを消す"; else ng "消し方が違う"; fi
 echo "すべて通った"
