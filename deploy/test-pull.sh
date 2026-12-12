@@ -47,6 +47,13 @@ run; if [ "$(cat "$w/site/index.html")" = '<p>v2</p>' ]; then ok "main が進ん
 # 5. 置き場の中身が消されたら、同じ版でも置き直す
 rm "$w/site/index.html"; run; if [ -f "$w/site/index.html" ]; then ok "消されたら置き直す"; else ng "消されたまま"; fi
 
+# 5b. index.html 以外（規約など）が 1 つだけ消されても、同じ版のまま置き直す
+rm "$w/site/style.css"; run; if [ -f "$w/site/style.css" ]; then ok "規約などが 1 つ消されても置き直す"; else ng "style.css が消されたまま"; fi
+
+# 5c. 相対パスの置き場は断る（何も消さない）
+if (cd "$w/site" && LS_SITE_DIR=. bash "$here/pull.sh" 2>/dev/null); then ng "相対パスで動いた"; fi
+if [ -d "$w/clone/.git" ] && [ -f "$w/clone/deploy/pull.sh" ]; then ok "相対パスの置き場は断る"; else ng "相対パスで作業フォルダを消した"; fi
+
 # 6. シンボリックリンクがある版は置かない（前の版のまま・失敗で終わる・次の 1 分でまた試す）
 ln -s /etc/passwd leak.html && git add leak.html && git commit -qm link && git push -q origin main
 if run 2>/dev/null; then ng "リンクのある版で成功した"; fi

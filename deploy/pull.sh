@@ -15,17 +15,24 @@ SITE_DIR="${LS_SITE_DIR:-$HOME/bli.co.jp/public_html/liveshare.bli.co.jp}"
 STATE_FILE="${LS_STATE_FILE:-$HOME/.liveshare-app.deployed}"
 LOG_FILE="${LS_LOG_FILE:-$HOME/liveshare-app-deploy.log}"
 
+# 場所は絶対パスだけを受け付ける（相対パスだと、cd の後に rsync --delete が別の場所を消すことがあるため）
+for d in "$REPO_DIR" "$SITE_DIR" "$STATE_FILE" "$LOG_FILE"; do
+  case "$d" in /*) ;; *) echo "絶対パスでない：$d" >&2; exit 1 ;; esac
+done
 [ -d "$SITE_DIR" ] || exit 0 # サーバーパネルでサブドメインを足すまでは、何もしない
 
 cd "$REPO_DIR"
 git fetch -q origin main
 sha="$(git rev-parse origin/main)"
 deployed="$(cat "$STATE_FILE" 2>/dev/null || true)"
-# 置くのは、main が前に置いた版から動いたとき・force のとき・置き場の中身が消されたとき（作り直されたとき）。
+# 置くのは、main が前に置いた版から動いたとき・force のとき・置き場から公開するファイルが 1 つでも消えたとき。
 # 置いた版は、置き終えてから記録する（途中で失敗したら、次の 1 分でもう一度置く）
-if [ "$sha" = "$deployed" ] && [ "${1:-}" != "force" ] &&
-  [ -f "$SITE_DIR/index.html" ] && [ -f "$SITE_DIR/.htaccess" ]; then
-  exit 0
+if [ "$sha" = "$deployed" ] && [ "${1:-}" != "force" ] && [ -f "$SITE_DIR/.htaccess" ]; then
+  missing=no
+  while IFS= read -r f; do
+    [ -e "$SITE_DIR/$f" ] || { missing=yes; break; }
+  done < <(git ls-tree -r --name-only "$sha" | grep -Ev '^deploy/|(^|/)\.')
+  [ "$missing" = yes ] || exit 0
 fi
 fail() { echo "$(date '+%F %T') 置かなかった（${sha:0:7}）：$1" >&2; exit 1; }
 
@@ -38,7 +45,8 @@ git archive "$sha" | tar -x -C "$tmp"
 site="$tmp/.site"
 mkdir "$site"
 # deploy/ と「.」で始まる物（.github・.gitignore など）は出さない
-find "$tmp" -mindepth 1 -maxdepth 1 ! -name deploy ! -name '.*' -exec cp -a {} "$site/" \;
+# （rsync は、1 つでも写せなければ失敗で終わるので、欠けたまま置くことはない）
+rsync -rl --exclude '/deploy' --exclude '/.*' "$tmp/" "$site/"
 [ -z "$(find "$site" -mindepth 1 -name '.*')" ] || fail "「.」で始まるファイルが、下の階層にある"
 cp -p "$tmp/deploy/htaccess" "$site/.htaccess"
 [ -f "$site/index.html" ] || fail "index.html が無い"
