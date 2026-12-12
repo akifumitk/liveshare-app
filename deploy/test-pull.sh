@@ -4,7 +4,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 w="$(mktemp -d)"
 trap 'rm -rf "$w"' EXIT
-export LS_REPO_DIR="$w/clone" LS_SITE_DIR="$w/liveshare.bli.co.jp" LS_STATE_FILE="$w/deployed" LS_LOG_FILE="$w/log"
+export LS_REPO_DIR="$w/clone" LS_SITE_DIR="$w/liveshare.bli.co.jp" LS_LOG_FILE="$w/log"
 ok() { echo "ok：$1"; }
 ng() { echo "NG：$1" >&2; exit 1; }
 
@@ -23,7 +23,7 @@ git clone -q "$w/origin.git" "$w/clone"
 run() { bash "$here/pull.sh"; }
 
 # 1. 置き場が無いうちは、何もしない
-run; if [ ! -e "$w/liveshare.bli.co.jp" ] && [ ! -e "$w/deployed" ]; then ok "置き場が無いうちは何もしない"; else ng "置き場が無いのに動いた"; fi
+run; if [ ! -e "$w/liveshare.bli.co.jp" ] && [ ! -e "$w/log" ]; then ok "置き場が無いうちは何もしない"; else ng "置き場が無いのに動いた"; fi
 
 # 2. 置き場ができたら置く。deploy/ と「.」で始まる物は出さず、.htaccess は deploy/htaccess
 mkdir "$w/liveshare.bli.co.jp"
@@ -34,7 +34,7 @@ cmp -s "$w/liveshare.bli.co.jp/.htaccess" "$here/htaccess" || ng ".htaccess が 
 [ ! -e "$w/liveshare.bli.co.jp/deploy" ] && [ ! -e "$w/liveshare.bli.co.jp/.github" ] && [ ! -e "$w/liveshare.bli.co.jp/.gitignore" ] || ng "出してはいけない物が出た"
 [ ! -e "$w/liveshare.bli.co.jp/old.html" ] || ng "リポジトリに無い物が残った"
 [ -f "$w/liveshare.bli.co.jp/default_page.png" ] && [ -f "$w/liveshare.bli.co.jp/.well-known/a" ] || ng "サーバーの物を消した"
-[ "$(cat "$w/deployed")" = "$(git rev-parse HEAD)" ] || ng "置いた版の記録が違う"
+[ "$(awk 'END{print $3}' "$w/log")" = "$(git rev-parse --short=7 HEAD)" ] || ng "ログの版が違う"
 ok "置き場ができたら、ページだけを置く（サーバーの物は残す）"
 
 # 3. 同じ版なら何もしない（ログが増えない）
@@ -56,10 +56,10 @@ if [ -d "$w/clone/.git" ] && [ -f "$w/clone/deploy/pull.sh" ]; then ok "相対�
 
 # 5d. 名前の違う置き場（会社サイトの public_html など）と、作業フォルダを指す置き場は断る（何も消さない）
 mkdir "$w/public_html"; echo company > "$w/public_html/index.html"
-if LS_SITE_DIR="$w/public_html" bash "$here/pull.sh" force 2>/dev/null; then ng "名前の違う置き場で動いた"; fi
+if LS_SITE_DIR="$w/public_html" bash "$here/pull.sh" 2>/dev/null; then ng "名前の違う置き場で動いた"; fi
 if [ "$(cat "$w/public_html/index.html")" = company ]; then ok "名前の違う置き場は断る"; else ng "名前の違う置き場を書き換えた"; fi
 ln -s "$w/clone" "$w/link" && mkdir "$w/clone/liveshare.bli.co.jp"
-if LS_SITE_DIR="$w/link/liveshare.bli.co.jp" bash "$here/pull.sh" force 2>/dev/null; then ng "作業フォルダの中の置き場で動いた"; fi
+if LS_SITE_DIR="$w/link/liveshare.bli.co.jp" bash "$here/pull.sh" 2>/dev/null; then ng "作業フォルダの中の置き場で動いた"; fi
 if [ -d "$w/clone/.git" ]; then ok "作業フォルダの中の置き場は断る"; else ng "作業フォルダを消した"; fi
 rmdir "$w/clone/liveshare.bli.co.jp"
 
@@ -80,6 +80,14 @@ if [ "$(wc -l < "$w/log")" = "$n" ]; then ok "default_page.png があっても�
 # 5g. 公開したファイルが同じ名前のフォルダに替わったら、置き直す
 rm "$w/liveshare.bli.co.jp/style.css" && mkdir "$w/liveshare.bli.co.jp/style.css"
 run; if [ -f "$w/liveshare.bli.co.jp/style.css" ]; then ok "フォルダに替わったら置き直す"; else ng "フォルダのまま"; fi
+
+# 5h. 置いた後に、.htaccess や下のフォルダがリンクに替えられても、元に戻す
+mv "$w/liveshare.bli.co.jp/.htaccess" "$w/other-htaccess" && ln -s "$w/other-htaccess" "$w/liveshare.bli.co.jp/.htaccess"
+mkdir "$w/fake" && echo '<p>fake</p>' > "$w/fake/a.html" && rm -r "$w/liveshare.bli.co.jp/assets" && ln -s "$w/fake" "$w/liveshare.bli.co.jp/assets"
+run
+if [ ! -L "$w/liveshare.bli.co.jp/.htaccess" ] && cmp -s "$w/liveshare.bli.co.jp/.htaccess" "$here/htaccess" &&
+  [ ! -L "$w/liveshare.bli.co.jp/assets" ] && [ "$(cat "$w/liveshare.bli.co.jp/assets/a.html")" = '<p>img</p>' ] &&
+  [ "$(cat "$w/fake/a.html")" = '<p>fake</p>' ]; then ok "リンクに替えられても元に戻す（リンク先は触らない）"; else ng "リンクのまま、またはリンク先を書き換えた"; fi
 
 # 6. シンボリックリンクがある版は置かない（前の版のまま・失敗で終わる・次の 1 分でまた試す）
 ln -s /etc/passwd leak.html && git add leak.html && git commit -qm link && git push -q origin main

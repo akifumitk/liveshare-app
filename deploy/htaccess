@@ -12,4 +12,6 @@ RewriteCond %{HTTPS} !on
 RewriteRule ^(.*)$ https://liveshare.bli.co.jp/$1 [R=301,L]
 
 # 会社サイトは「検索に出さない」ヘッダを付けている。サポートと規約は公開のページなので、ここでは外す。
+# （Header は、ふだんの表と always の表を別に持つので、両方から外す）
 Header unset X-Robots-Tag
+Header always unset X-Robots-Tag
