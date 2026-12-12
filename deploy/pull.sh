@@ -21,10 +21,12 @@ for d in "$REPO_DIR" "$SITE_DIR" "$LOG_FILE"; do
   case "$d" in /*) ;; *) echo "絶対パスでない：$d" >&2; exit 1 ;; esac
 done
 [ -d "$SITE_DIR" ] || exit 0 # サーバーパネルでサブドメインを足すまでは、何もしない
-# 置き場は rsync --delete で中身を入れ替えるので、取り違えると別の物を消す。
-# 実体のフォルダの名前が liveshare.bli.co.jp であること（会社サイトの public_html やホームを指していない）と、
-# 作業フォルダと重ならないことを確かめてから進む
+# 置き場は rsync --delete で中身を入れ替えるので、取り違えると別の物を消す。次の 3 つを確かめてから進む。
+# ・置き場までの道にリンクが無いこと（置き場が同じ名前の別のフォルダへのリンクに替わっていたら、止まる）
+# ・フォルダの名前が liveshare.bli.co.jp であること（会社サイトの public_html やホームを指していない）
+# ・作業フォルダと重ならないこと
 site_real="$(cd "$SITE_DIR" && pwd -P)"
+[ "$site_real" = "$(cd "$SITE_DIR" && pwd -L)" ] || { echo "置き場までの道にリンクがある：$SITE_DIR → $site_real" >&2; exit 1; }
 repo_real="$(cd "$REPO_DIR" && pwd -P)"
 [ "$(basename "$site_real")" = liveshare.bli.co.jp ] || { echo "置き場のフォルダ名が liveshare.bli.co.jp でない：$site_real" >&2; exit 1; }
 case "$repo_real/" in "$site_real"/*) echo "置き場が作業フォルダを含んでいる：$site_real" >&2; exit 1 ;; esac
@@ -32,8 +34,9 @@ case "$site_real/" in "$repo_real"/*) echo "置き場が作業フォルダの中
 SITE_DIR="$site_real"
 
 cd "$REPO_DIR"
-git fetch -q origin main
-sha="$(git rev-parse origin/main)"
+# 取り込む先の参照を明示する（remote.origin.fetch の設定に左右されないように）
+git fetch -q origin +refs/heads/main:refs/remotes/origin/main
+sha="$(git rev-parse refs/remotes/origin/main)"
 fail() { echo "$(date '+%F %T') 置かなかった（${sha:0:7}）：$1" >&2; exit 1; }
 
 tmp="$(mktemp -d)"

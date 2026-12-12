@@ -2,7 +2,7 @@
 # deploy/pull.sh を、仮のリポジトリと仮の置き場で試す（bash deploy/test-pull.sh）。pull.sh を直したら、必ず通す。
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-w="$(mktemp -d)"
+w="$(cd "$(mktemp -d)" && pwd -P)" # 置き場までの道にリンクがあると断るので、実体のパスで試す（macOS の /var はリンク）
 trap 'rm -rf "$w"' EXIT
 export LS_REPO_DIR="$w/clone" LS_SITE_DIR="$w/liveshare.bli.co.jp" LS_LOG_FILE="$w/log"
 ok() { echo "ok：$1"; }
@@ -66,10 +66,15 @@ if [ -d "$w/clone/.git" ] && [ -f "$w/clone/deploy/pull.sh" ]; then ok "相対�
 mkdir "$w/public_html"; echo company > "$w/public_html/index.html"
 if LS_SITE_DIR="$w/public_html" bash "$here/pull.sh" 2>/dev/null; then ng "名前の違う置き場で動いた"; fi
 if [ "$(cat "$w/public_html/index.html")" = company ]; then ok "名前の違う置き場は断る"; else ng "名前の違う置き場を書き換えた"; fi
-ln -s "$w/clone" "$w/link" && mkdir "$w/clone/liveshare.bli.co.jp"
-if LS_SITE_DIR="$w/link/liveshare.bli.co.jp" bash "$here/pull.sh" 2>/dev/null; then ng "作業フォルダの中の置き場で動いた"; fi
-if [ -d "$w/clone/.git" ]; then ok "作業フォルダの中の置き場は断る"; else ng "作業フォルダを消した"; fi
+mkdir "$w/clone/liveshare.bli.co.jp"
+if LS_SITE_DIR="$w/clone/liveshare.bli.co.jp" bash "$here/pull.sh" 2>/dev/null; then ng "作業フォルダの中の置き場で動いた"; fi
+if [ -d "$w/clone/.git" ] && [ -z "$(ls -A "$w/clone/liveshare.bli.co.jp")" ]; then ok "作業フォルダの中の置き場は断る"; else ng "作業フォルダの中に置いた"; fi
 rmdir "$w/clone/liveshare.bli.co.jp"
+# 置き場が、同じ名前の別のフォルダ（控えなど）へのリンクに替わっていたら断る（リンク先を消さない）
+mkdir -p "$w/backup/liveshare.bli.co.jp" && echo keep > "$w/backup/liveshare.bli.co.jp/only-in-backup.txt"
+mkdir "$w/l2" && ln -s "$w/backup/liveshare.bli.co.jp" "$w/l2/liveshare.bli.co.jp"
+if LS_SITE_DIR="$w/l2/liveshare.bli.co.jp" bash "$here/pull.sh" 2>/dev/null; then ng "リンクの置き場で動いた"; fi
+if [ "$(cat "$w/backup/liveshare.bli.co.jp/only-in-backup.txt")" = keep ] && [ ! -e "$w/backup/liveshare.bli.co.jp/index.html" ]; then ok "リンクの置き場は断る（リンク先を消さない）"; else ng "リンク先を書き換えた"; fi
 
 # 5e. 日本語の名前のファイルがあっても、同じ版で毎分置き直さない
 echo '<p>ja</p>' > 'お知らせ.html' && git add 'お知らせ.html' && git commit -qm ja && git push -q origin main
@@ -98,7 +103,7 @@ if [ ! -L "$w/liveshare.bli.co.jp/.htaccess" ] && cmp -s "$w/liveshare.bli.co.jp
   [ "$(cat "$w/fake/a.html")" = '<p>fake</p>' ]; then ok "リンクに替えられても元に戻す（リンク先は触らない）"; else ng "リンクのまま、またはリンク先を書き換えた"; fi
 
 # 6. シンボリックリンクがある版は置かない（前の版のまま・失敗で終わる・次の 1 分でまた試す）
-ln -s /etc/passwd leak.html && git add leak.html && git commit -qm link && git push -q origin main
+echo '<p>v3</p>' > index.html && ln -s /etc/passwd leak.html && git add -A && git commit -qm link && git push -q origin main
 if run 2>/dev/null; then ng "リンクのある版で成功した"; fi
 [ ! -e "$w/liveshare.bli.co.jp/leak.html" ] && [ "$(cat "$w/liveshare.bli.co.jp/index.html")" = '<p>v2</p>' ] || ng "リンクのある版を置いた"
 ok "シンボリックリンクのある版は置かない"
