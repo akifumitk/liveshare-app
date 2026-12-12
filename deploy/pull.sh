@@ -1,27 +1,37 @@
 #!/bin/bash
 # エックスサーバー（blisite）の上で 1 分ごとに動く（cron は flock で重なりを防いでいる）。
-# GitHub の main の中身から公開するページを作り、https://liveshare.bli.co.jp/ の置き場を、それと同じ中身にそろえる。
+# GitHub の main の中身から公開するページを作り、https://liveshare.bli.co.jp/ の置き場と違えば、置き場ごと入れ替える。
 # サーバーでは ~/bin/liveshare-app-pull.sh に写して使う（このファイルを直したら、merge のあと写し直す）。
 # 会社サイト（bli-site）の取り込みとは、別の作業フォルダ・別の鍵（Deploy key）・別の flock の鍵で動く。
 #
 # 置く物：main のうち、deploy/・どの階層でも「.」で始まる物・default_page.png を除いた全部と、
 # deploy/htaccess（置き場の .htaccess として）。
-# 毎分、置き場をこの中身にそろえる（rsync --checksum --delete）。消えた・書き換わった・リンクに替わったファイルも、
-# 次の 1 分で元に戻る。ファイルが変わったときだけ、ログに 1 行書く。
+# 入れ替え方：新しい版を、公開の外の ~/liveshare-app-stage/next で完成させ（サーバーが置き場に置いた物も写す）、
+# 置き場と中身が違うときだけ、mv で置き場と入れ替える。前の版は ~/liveshare-app-stage/prev に残る。
+# 置き場には直接書かないので、途中で失敗しても、前の版がそのまま残る。新旧が混ざることもない。
+# 入れ替えは 2 回の mv（置き場を prev へ、next を置き場へ）で、その間のごく短い時間だけ、置き場が無い。
+# その間に止まったときは、次の回が prev を置き場に戻す（~/liveshare-app-stage/swapping の印で見分ける）。
+# 消えた・書き換わったファイルも、次の 1 分で元に戻る。入れ替えたときだけ、ログに 1 行書く。
 # 置き場（サブドメインのフォルダ）がまだ無いうちは、何もしない。
-# 試すとき用に、LS_REPO_DIR・LS_SITE_DIR・LS_LOG_FILE で場所を変えられる（deploy/test-pull.sh が使う）。
+# 場所はすべて $HOME から決める（変える設定は持たない。deploy/test-pull.sh は、仮の HOME で試す）。
 set -euo pipefail
 
-REPO_DIR="${LS_REPO_DIR:-$HOME/liveshare-app}"
-SITE_DIR="${LS_SITE_DIR:-$HOME/bli.co.jp/public_html/liveshare.bli.co.jp}" # フォルダ名は liveshare.bli.co.jp に限る（下で確かめる）
-LOG_FILE="${LS_LOG_FILE:-$HOME/liveshare-app-deploy.log}"
+REPO_DIR="$HOME/liveshare-app"
+SITE_DIR="$HOME/bli.co.jp/public_html/liveshare.bli.co.jp"
+STAGE_DIR="$HOME/liveshare-app-stage"
+LOG_FILE="$HOME/liveshare-app-deploy.log"
+# サーバーが置き場に置く物。リポジトリからは出さず、入れ替えのときに前の置き場から写して残す
+SERVER_FILES=(.well-known .user.ini default_page.png)
 
-# 場所は絶対パスだけを受け付ける（相対パスだと、cd の後に rsync --delete が別の場所を消すことがあるため）
-for d in "$REPO_DIR" "$SITE_DIR" "$LOG_FILE"; do
-  case "$d" in /*) ;; *) echo "絶対パスでない：$d" >&2; exit 1 ;; esac
-done
-[ -d "$SITE_DIR" ] || exit 0 # サーバーパネルでサブドメインを足すまでは、何もしない
-repo_real="$(cd "$REPO_DIR" && pwd -P)"
+SWAP_MARK="$STAGE_DIR/swapping" # 入れ替えの途中を示す印
+
+# 前の回が、置き場を prev へ移した直後に止まっていたら（印が残り、置き場が無い）、prev を戻す
+if [ -e "$SWAP_MARK" ] && [ ! -e "$SITE_DIR" ] && [ ! -L "$SITE_DIR" ] && [ -d "$STAGE_DIR/prev" ]; then
+  mv "$STAGE_DIR/prev" "$SITE_DIR"
+  echo "$(date '+%F %T') 入れ替えの途中で止まっていたので、前の版を置き場に戻した" >> "$LOG_FILE"
+fi
+rm -f "$SWAP_MARK"
+[ -e "$SITE_DIR" ] || [ -L "$SITE_DIR" ] || exit 0 # サーバーパネルでサブドメインを足すまでは、何もしない
 
 cd "$REPO_DIR"
 # 取り込む先の参照を明示する（remote.origin.fetch の設定に左右されないように）
@@ -29,48 +39,51 @@ git fetch -q origin +refs/heads/main:refs/remotes/origin/main
 sha="$(git rev-parse refs/remotes/origin/main)"
 fail() { echo "$(date '+%F %T') 置かなかった（${sha:0:7}）：$1" >&2; exit 1; }
 
-tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
-src="$tmp/src"
-site="$tmp/site"
-mkdir "$src" "$site"
+# 置き場は、リンクでない本物のフォルダで、そこまでの道にもリンクが無いこと（取り違えた場所を入れ替えないため）
+[ ! -L "$SITE_DIR" ] && [ -d "$SITE_DIR" ] || fail "置き場が本物のフォルダでない：$SITE_DIR"
+[ "$(cd "$SITE_DIR" && pwd -P)" = "$SITE_DIR" ] || fail "置き場までの道にリンクがある：$SITE_DIR"
+mkdir -p "$STAGE_DIR"
+[ ! -L "$STAGE_DIR" ] && [ "$(cd "$STAGE_DIR" && pwd -P)" = "$STAGE_DIR" ] || fail "作業の置き場までの道にリンクがある：$STAGE_DIR"
+# mv が 1 回の rename で済むこと（別のファイルシステムだと、写してから消すことになり、一度に切り替わらない）
+[ "$(stat -c %d "$STAGE_DIR" 2>/dev/null || stat -f %d "$STAGE_DIR")" = "$(stat -c %d "$SITE_DIR" 2>/dev/null || stat -f %d "$SITE_DIR")" ] ||
+  fail "作業の置き場と置き場が、別のファイルシステムにある"
+
+next="$STAGE_DIR/next"
+prev="$STAGE_DIR/prev"
+rm -rf "$next" # 前の回の残り（途中で止まった物）
+mkdir "$next"
+src="$STAGE_DIR/src"
+rm -rf "$src"
+mkdir "$src"
+trap 'rm -rf "$src" "$next"' EXIT
 # 作業ツリーは使わず、コミットの中身だけを取り出す（手で置いた物や、消し忘れた物を出さないため）
-git archive -o "$tmp/main.tar" "$sha"
-tar -x -f "$tmp/main.tar" -C "$src"
+git archive "$sha" | tar -x -C "$src"
 [ -z "$(find "$src" -type l)" ] || fail "シンボリックリンクがある（公開の外のファイルを出してしまうことがある）"
 [ -f "$src/deploy/htaccess" ] || fail "deploy/htaccess が無い"
 # （rsync は、1 つでも写せなければ失敗で終わるので、欠けたまま置くことはない）
-rsync -rl --exclude '/deploy' --exclude '.*' --exclude '/default_page.png' "$src/" "$site/"
-cp -p "$src/deploy/htaccess" "$site/.htaccess"
-[ -f "$site/index.html" ] || fail "index.html が無い"
+rsync -rl --chmod=Du=rwx,Dgo=x,Fu=rw,Fgo=r --exclude '/deploy' --exclude '.*' --exclude '/default_page.png' "$src/" "$next/"
+cp "$src/deploy/htaccess" "$next/.htaccess"
+chmod 644 "$next/.htaccess"
+chmod 711 "$next"
+[ -f "$next/index.html" ] || fail "index.html が無い"
+# サーバーが置いた物を、今の置き場から写す
+for f in "${SERVER_FILES[@]}"; do
+  if [ -e "$SITE_DIR/$f" ] || [ -L "$SITE_DIR/$f" ]; then cp -a "$SITE_DIR/$f" "$next/$f"; fi
+done
 
-# 置き場は rsync --delete で中身を入れ替えるので、取り違えると別の物を消す。
-# 置き場へ移ってから、そこが次の 3 つに当たることを確かめ、そのフォルダにいたまま「./」へそろえる
-# （確かめた後に、置き場のパスが別の物に替えられても、確かめたフォルダにだけ書く）。
-# ・置き場までの道にリンクが無いこと（置き場が同じ名前の別のフォルダへのリンクに替わっていたら、止まる）
-# ・フォルダの名前が liveshare.bli.co.jp であること（会社サイトの public_html やホームを指していない）
-# ・作業フォルダと重ならないこと
-cd "$SITE_DIR"
-site_real="$(pwd -P)"
-[ "$site_real" = "$(pwd -L)" ] || fail "置き場までの道にリンクがある：$SITE_DIR → $site_real"
-[ "$(basename "$site_real")" = liveshare.bli.co.jp ] || fail "置き場のフォルダ名が liveshare.bli.co.jp でない：$site_real"
-case "$repo_real/" in "$site_real"/*) fail "置き場が作業フォルダを含んでいる：$site_real" ;; esac
-case "$site_real/" in "$repo_real"/*) fail "置き場が作業フォルダの中にある：$site_real" ;; esac
+# 今の置き場と中身（ファイルの中身・種類・権限・リンク）が同じなら、入れ替えない（ページの時刻も変えない）。
+# 時刻だけの違いは数えない（macOS の rsync は、-t が無くても .f..T のように出すため）
+diff_out="$(rsync -rlpin --checksum --delete "$next/" "$SITE_DIR/")"
+if [ -z "$(grep -Ev '^\.[a-zL]\.\.[tT]\.*[[:space:]]' <<<"$diff_out" || true)" ]; then exit 0; fi
 
-# 置き場をそろえる。サーバーが置いた物（SSL の確認用・PHP の設定・初期のページの画像）は残す。
-# 置き場の中のリンクは、作った中身（リンクを含まない）で置き換わる。
-# 中身を照らし合わせて（--checksum）、違うファイルだけを置く。時刻はそろえない（-t を付けない）ので、
-# 中身の同じファイルは触らず、Last-Modified も変わらない。時刻だけの違いは、変わった物として数えない
-# （macOS の rsync は、-t が無くても時刻の違いを .f..T のように出すため）。
-# 送り終えてから、まとめて差し替え・削除する（--delay-updates・--delete-delay。送る途中で失敗したら、前の版が残る）。
-# 差し替えはファイルごとの rename なので、その一瞬に止まると新旧が混ざりうるが、次の 1 分で中身を照らし合わせて
-# そろえ直す。置き場ごと一度に切り替える形（置き場をリンクにして付け替える）は、置き場がサーバーパネルの管理で、
-# SSL の確認用ファイルも置かれるため、採らない
-# rsync が失敗したら、ここで止まる（set -e）。出力を受けてから、時刻だけの行を除く
-out="$(rsync -rlpi --checksum --delay-updates --delete-delay --chmod=Du=rwx,Dgo=x,Fu=rw,Fgo=r \
-  --exclude '/.well-known' --exclude '/.user.ini' --exclude '/default_page.png' \
-  "$site/" ./)"
-changes="$(grep -Ev '^\.[a-zL]\.\.[tT]\.*[[:space:]]' <<<"$out" || true)"
-if [ -n "$changes" ]; then
-  echo "$(date '+%F %T') ${sha:0:7} $(git -C "$REPO_DIR" log -1 --format=%s "$sha")" >> "$LOG_FILE"
+# 入れ替える。置き場を prev へ移し、next を置き場へ移す。2 回目が失敗したら、prev を戻す
+rm -rf "$prev"
+touch "$SWAP_MARK"
+mv "$SITE_DIR" "$prev"
+if ! mv "$next" "$SITE_DIR"; then
+  mv "$prev" "$SITE_DIR"
+  rm -f "$SWAP_MARK"
+  fail "置き場を入れ替えられなかった（前の版に戻した）"
 fi
+rm -f "$SWAP_MARK"
+echo "$(date '+%F %T') ${sha:0:7} $(git log -1 --format=%s "$sha")" >> "$LOG_FILE"
