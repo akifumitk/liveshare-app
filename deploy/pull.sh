@@ -11,7 +11,7 @@
 set -euo pipefail
 
 REPO_DIR="${LS_REPO_DIR:-$HOME/liveshare-app}"
-SITE_DIR="${LS_SITE_DIR:-$HOME/bli.co.jp/public_html/liveshare.bli.co.jp}"
+SITE_DIR="${LS_SITE_DIR:-$HOME/bli.co.jp/public_html/liveshare.bli.co.jp}" # フォルダ名は liveshare.bli.co.jp に限る（下で確かめる）
 STATE_FILE="${LS_STATE_FILE:-$HOME/.liveshare-app.deployed}"
 LOG_FILE="${LS_LOG_FILE:-$HOME/liveshare-app-deploy.log}"
 
@@ -20,6 +20,15 @@ for d in "$REPO_DIR" "$SITE_DIR" "$STATE_FILE" "$LOG_FILE"; do
   case "$d" in /*) ;; *) echo "絶対パスでない：$d" >&2; exit 1 ;; esac
 done
 [ -d "$SITE_DIR" ] || exit 0 # サーバーパネルでサブドメインを足すまでは、何もしない
+# 置き場は rsync --delete で中身を入れ替えるので、取り違えると別の物を消す。
+# 実体のフォルダの名前が liveshare.bli.co.jp であること（会社サイトの public_html やホームを指していない）と、
+# 作業フォルダと重ならないことを確かめてから進む
+site_real="$(cd "$SITE_DIR" && pwd -P)"
+repo_real="$(cd "$REPO_DIR" && pwd -P)"
+[ "$(basename "$site_real")" = liveshare.bli.co.jp ] || { echo "置き場のフォルダ名が liveshare.bli.co.jp でない：$site_real" >&2; exit 1; }
+case "$repo_real/" in "$site_real"/*) echo "置き場が作業フォルダを含んでいる：$site_real" >&2; exit 1 ;; esac
+case "$site_real/" in "$repo_real"/*) echo "置き場が作業フォルダの中にある：$site_real" >&2; exit 1 ;; esac
+SITE_DIR="$site_real"
 
 cd "$REPO_DIR"
 git fetch -q origin main
@@ -29,9 +38,11 @@ deployed="$(cat "$STATE_FILE" 2>/dev/null || true)"
 # 置いた版は、置き終えてから記録する（途中で失敗したら、次の 1 分でもう一度置く）
 if [ "$sha" = "$deployed" ] && [ "${1:-}" != "force" ] && [ -f "$SITE_DIR/.htaccess" ]; then
   missing=no
-  while IFS= read -r f; do
+  # ファイル名は NUL 区切りで読む（日本語などの名前が、引用符つきで出てこないように）
+  while IFS= read -r -d '' f; do
+    case "/$f" in /deploy/* | */.*) continue ;; esac
     [ -e "$SITE_DIR/$f" ] || { missing=yes; break; }
-  done < <(git ls-tree -r --name-only "$sha" | grep -Ev '^deploy/|(^|/)\.')
+  done < <(git ls-tree -r -z --name-only "$sha")
   [ "$missing" = yes ] || exit 0
 fi
 fail() { echo "$(date '+%F %T') 置かなかった（${sha:0:7}）：$1" >&2; exit 1; }
@@ -53,7 +64,7 @@ cp -p "$tmp/deploy/htaccess" "$site/.htaccess"
 
 rm -f "$STATE_FILE" # 置いている途中で失敗したら、次の 1 分で置き直す
 # サーバーが置いた物（SSL の確認用・PHP の設定・初期のページの画像）は残す
-rsync -rlp --checksum --delete --chmod=D711,F644 \
+rsync -rlp --checksum --delete --chmod=Du=rwx,Dgo=x,Fu=rw,Fgo=r \
   --exclude '/.well-known' --exclude '/.user.ini' --exclude '/default_page.png' \
   "$site/" "$SITE_DIR/"
 echo "$(date '+%F %T') ${sha:0:7} $(git log -1 --format=%s "$sha")" >> "$LOG_FILE"
