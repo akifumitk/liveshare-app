@@ -1,0 +1,52 @@
+#!/bin/bash
+# エックスサーバー（blisite）の上で 1 分ごとに動く（cron は flock で重なりを防いでいる）。
+# GitHub の main が進んでいたら、公開するページを https://liveshare.bli.co.jp/ の置き場へ置く。
+# サーバーでは ~/bin/liveshare-app-pull.sh に写して使う（このファイルを直したら、merge のあと写し直す）。
+# 会社サイト（bli-site）の取り込みとは、別の作業フォルダ・別の鍵（Deploy key）・別の flock の鍵で動く。
+#
+# 置く物：リポジトリの中身のうち、deploy/ と「.」で始まる物を除いた全部と、deploy/htaccess（置き場の .htaccess として）。
+# 静かに終わる場合：置き場（サブドメインのフォルダ）がまだ無い／前に置いた版と同じ。
+# 使い方：pull.sh [force]    force＝前に置いた版と同じでも置き直す
+# 試すとき用に、LS_REPO_DIR・LS_SITE_DIR・LS_STATE_FILE・LS_LOG_FILE で場所を変えられる（deploy/test-pull.sh が使う）。
+set -euo pipefail
+
+REPO_DIR="${LS_REPO_DIR:-$HOME/liveshare-app}"
+SITE_DIR="${LS_SITE_DIR:-$HOME/bli.co.jp/public_html/liveshare.bli.co.jp}"
+STATE_FILE="${LS_STATE_FILE:-$HOME/.liveshare-app.deployed}"
+LOG_FILE="${LS_LOG_FILE:-$HOME/liveshare-app-deploy.log}"
+
+[ -d "$SITE_DIR" ] || exit 0 # サーバーパネルでサブドメインを足すまでは、何もしない
+
+cd "$REPO_DIR"
+git fetch -q origin main
+sha="$(git rev-parse origin/main)"
+deployed="$(cat "$STATE_FILE" 2>/dev/null || true)"
+# 置くのは、main が前に置いた版から動いたとき・force のとき・置き場の中身が消されたとき（作り直されたとき）。
+# 置いた版は、置き終えてから記録する（途中で失敗したら、次の 1 分でもう一度置く）
+if [ "$sha" = "$deployed" ] && [ "${1:-}" != "force" ] &&
+  [ -f "$SITE_DIR/index.html" ] && [ -f "$SITE_DIR/.htaccess" ]; then
+  exit 0
+fi
+fail() { echo "$(date '+%F %T') 置かなかった（${sha:0:7}）：$1" >&2; exit 1; }
+
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+# 作業ツリーは使わず、コミットの中身だけを取り出す（手で置いた物や、消し忘れた物を出さないため）
+git archive "$sha" | tar -x -C "$tmp"
+[ -z "$(find "$tmp" -type l)" ] || fail "シンボリックリンクがある（公開の外のファイルを出してしまうことがある）"
+[ -f "$tmp/deploy/htaccess" ] || fail "deploy/htaccess が無い"
+site="$tmp/.site"
+mkdir "$site"
+# deploy/ と「.」で始まる物（.github・.gitignore など）は出さない
+find "$tmp" -mindepth 1 -maxdepth 1 ! -name deploy ! -name '.*' -exec cp -a {} "$site/" \;
+[ -z "$(find "$site" -mindepth 1 -name '.*')" ] || fail "「.」で始まるファイルが、下の階層にある"
+cp -p "$tmp/deploy/htaccess" "$site/.htaccess"
+[ -f "$site/index.html" ] || fail "index.html が無い"
+
+rm -f "$STATE_FILE" # 置いている途中で失敗したら、次の 1 分で置き直す
+# サーバーが置いた物（SSL の確認用・PHP の設定・初期のページの画像）は残す
+rsync -rlp --checksum --delete --chmod=D711,F644 \
+  --exclude '/.well-known' --exclude '/.user.ini' --exclude '/default_page.png' \
+  "$site/" "$SITE_DIR/"
+echo "$(date '+%F %T') ${sha:0:7} $(git log -1 --format=%s "$sha")" >> "$LOG_FILE"
+echo "$sha" > "$STATE_FILE" # ログを書けたあとで、置いた版を確定する
