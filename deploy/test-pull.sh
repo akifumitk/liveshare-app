@@ -43,6 +43,12 @@ sleep 1.1; run
 t1="$(ls -l --time-style=+%s "$w/liveshare.bli.co.jp/index.html" 2>/dev/null || stat -f '%m' "$w/liveshare.bli.co.jp/index.html")"
 if [ "$(wc -l < "$w/log")" = "$n" ] && [ "$t0" = "$t1" ]; then ok "同じ版では何もしない"; else ng "同じ版で置き直した"; fi
 
+# 3b. 公開しない物（deploy/ など）だけを変えた新しい版では、ページの時刻もログも変えない
+sleep 1.1; echo x > deploy/note.txt && git add deploy/note.txt && git commit -qm deploy-only && git push -q origin main
+run
+t2="$(ls -l --time-style=+%s "$w/liveshare.bli.co.jp/index.html" 2>/dev/null || stat -f '%m' "$w/liveshare.bli.co.jp/index.html")"
+if [ "$(wc -l < "$w/log")" = "$n" ] && [ "$t0" = "$t2" ]; then ok "公開しない物だけの版では何もしない"; else ng "公開しない物だけの版で置き直した"; fi
+
 # 4. main が進んだら置き直す
 echo '<p>v2</p>' > index.html && git commit -qam v2 && git push -q origin main
 run; if [ "$(cat "$w/liveshare.bli.co.jp/index.html")" = '<p>v2</p>' ]; then ok "main が進んだら置き直す"; else ng "v2 が出ない"; fi
@@ -101,6 +107,17 @@ run
 if [ ! -L "$w/liveshare.bli.co.jp/.htaccess" ] && cmp -s "$w/liveshare.bli.co.jp/.htaccess" "$here/htaccess" &&
   [ ! -L "$w/liveshare.bli.co.jp/assets" ] && [ "$(cat "$w/liveshare.bli.co.jp/assets/a.html")" = '<p>img</p>' ] &&
   [ "$(cat "$w/fake/a.html")" = '<p>fake</p>' ]; then ok "リンクに替えられても元に戻す（リンク先は触らない）"; else ng "リンクのまま、またはリンク先を書き換えた"; fi
+
+# 5i. 置き場へ書けないとき（rsync の失敗）は、失敗で終わり、ログに書かない
+n="$(wc -l < "$w/log")"; echo '<p>v2b</p>' > index.html && git commit -qam v2b && git push -q origin main
+# 置き場へそろえる rsync（--delay-updates を付けた物）だけが失敗する、偽の rsync を先に置く
+mkdir "$w/bin" && real_rsync="$(command -v rsync)"
+printf '#!/bin/bash\ncase " $* " in *" --delay-updates "*) echo "わざと失敗" >&2; exit 23 ;; esac\nexec "%s" "$@"\n' "$real_rsync" > "$w/bin/rsync"
+chmod +x "$w/bin/rsync"
+if PATH="$w/bin:$PATH" run 2>/dev/null; then rc=ok; else rc=ng; fi
+if [ "$rc" = ng ] && [ "$(wc -l < "$w/log")" = "$n" ]; then ok "置けないときは失敗で終わる"; else ng "置けないのに成功した"; fi
+run; if [ "$(cat "$w/liveshare.bli.co.jp/index.html")" = '<p>v2b</p>' ]; then ok "書けるようになったら置く"; else ng "v2b が出ない"; fi
+echo '<p>v2</p>' > index.html && git commit -qam back-to-v2 && git push -q origin main && run
 
 # 6. シンボリックリンクがある版は置かない（前の版のまま・失敗で終わる・次の 1 分でまた試す）
 echo '<p>v3</p>' > index.html && ln -s /etc/passwd leak.html && git add -A && git commit -qm link && git push -q origin main
