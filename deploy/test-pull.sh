@@ -2,7 +2,9 @@
 # deploy/pull.sh を、仮の HOME（仮のリポジトリと仮の置き場）で試す（bash deploy/test-pull.sh）。pull.sh を直したら、必ず通す。
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-w="$(cd "$(mktemp -d)" && pwd -P)" # 置き場までの道にリンクがあると断るので、実体のパスで試す（macOS の /var はリンク）
+tmpd="$(mktemp -d)" || exit 1 # 作れなければ、ここで止める（消す対象を取り違えないため）
+[ -n "$tmpd" ] && [ -d "$tmpd" ] || exit 1
+w="$(cd "$tmpd" && pwd -P)" # 置き場までの道にリンクがあると断るので、実体のパスで試す（macOS の /var はリンク）
 trap 'chmod -R u+w "$w" 2>/dev/null; rm -rf "$w"' EXIT
 h="$w/home"
 site="$h/bli.co.jp/public_html/liveshare.bli.co.jp"
@@ -59,6 +61,21 @@ if [ "$(lines)" = "$n" ] && [ "$(mtime "$site/index.html")" = "$t0" ]; then ok "
 echo '<p>v2</p>' > index.html && push v2
 run; if [ "$(cat "$site/index.html")" = '<p>v2</p>' ]; then ok "main が進んだら入れ替える"; else ng "v2 が出ない"; fi
 
+# 4b. 置いた後にサーバーが足した物（SSL の確認用など）は、入れ替えても引き継ぐ。
+#     比べてから入れ替えるまでの間に書かれた物も引き継ぐ。サーバーの物が変わっただけでは、入れ替えない
+echo b > "$site/.well-known/b"; n="$(lines)"; run
+if [ "$(lines)" = "$n" ]; then ok "サーバーの物が変わっただけでは入れ替えない"; else ng "サーバーの物の変化で入れ替えた"; fi
+echo '<p>v2a</p>' > index.html && push v2a
+mkdir -p "$w/bin2" && real_rsync="$(command -v rsync)"
+# 比べる rsync（-rlpin）の直後に、置き場へ SSL の確認用のファイルを書く、偽の rsync
+# shellcheck disable=SC2016  # 偽の rsync の中身なので、$@ などはそのままの文字で書く
+printf '#!/bin/bash\n"%s" "$@"; rc=$?\ncase " $* " in *" -rlpin "*) echo race > "%s/.well-known/race" ;; esac\nexit $rc\n' "$real_rsync" "$site" > "$w/bin2/rsync"
+chmod +x "$w/bin2/rsync"
+PATH="$w/bin2:$PATH" run
+if [ "$(cat "$site/index.html")" = '<p>v2a</p>' ] && [ "$(cat "$site/.well-known/b")" = b ] && [ "$(cat "$site/.well-known/race")" = race ] &&
+  [ "$(cat "$site/.well-known/a")" = keep ]; then ok "サーバーの物は、入れ替えの途中で書かれた物も引き継ぐ"; else ng "サーバーの物を引き継がなかった"; fi
+echo '<p>v2</p>' > index.html && push back-to-v2 && run
+
 # 5. 置き場のファイルが消された・中身だけ書き換えられた・フォルダやリンクに替えられたら、元に戻す
 rm "$site/index.html"; run
 if [ -f "$site/index.html" ]; then ok "消されたら元に戻す"; else ng "消されたまま"; fi
@@ -105,6 +122,22 @@ echo '<p>v4</p>' > index.html && push v4
 rm -rf "$h/liveshare-app-stage/prev" && mv "$site" "$h/liveshare-app-stage/prev" && touch "$h/liveshare-app-stage/swapping"
 run
 if [ "$(cat "$site/index.html")" = '<p>v4</p>' ] && [ ! -e "$h/liveshare-app-stage/swapping" ] && grep -q 前の版を置き場に戻した "$log"; then ok "入れ替えの途中で止まっていたら戻す"; else ng "途中で止まったまま"; fi
+
+# 9b. 途中で止まっていても、prev がリンクなら戻さずに止まる（リンク先を置き場にしない）
+mv "$site" "$w/kept-site" && rm -rf "$h/liveshare-app-stage/prev" && mkdir -p "$w/elsewhere" && echo x > "$w/elsewhere/x.html"
+ln -s "$w/elsewhere" "$h/liveshare-app-stage/prev" && touch "$h/liveshare-app-stage/swapping"
+if run 2>/dev/null; then ng "リンクの prev を戻して成功した"; fi
+if [ ! -e "$site" ] && [ ! -L "$site" ] && [ "$(ls "$w/elsewhere")" = x.html ]; then ok "リンクの prev は戻さない"; else ng "リンクの prev を置き場にした"; fi
+rm "$h/liveshare-app-stage/prev" && rm -f "$h/liveshare-app-stage/swapping" && mv "$w/kept-site" "$site"
+
+# 9c. umask が厳しくても、ページは誰でも読める権限で置く
+echo '<p>v4b</p>' > index.html && mkdir -p sub && echo s > sub/s.html && push v4b
+(umask 077; run)
+perm() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
+if [ "$(perm "$site/index.html")" = 644 ] && [ "$(perm "$site/sub/s.html")" = 644 ] && [ "$(perm "$site/sub")" = 711 ] && [ "$(perm "$site")" = 711 ]; then
+  ok "umask が厳しくても、ページの権限は 644・フォルダは 711"
+else ng "権限が違う：$(perm "$site/index.html") $(perm "$site/sub/s.html") $(perm "$site/sub") $(perm "$site")"; fi
+echo '<p>v4</p>' > index.html && git rm -rq sub && push back-to-v4 && run
 
 # 10. シンボリックリンクのある版は置かない（前の版のまま・失敗で終わる）
 echo '<p>v5</p>' > index.html && ln -s /etc/passwd leak.html && push link
