@@ -37,8 +37,11 @@ cmp -s "$w/liveshare.bli.co.jp/.htaccess" "$here/htaccess" || ng ".htaccess が 
 [ "$(awk 'END{print $3}' "$w/log")" = "$(git rev-parse --short=7 HEAD)" ] || ng "ログの版が違う"
 ok "置き場ができたら、ページだけを置く（サーバーの物は残す）"
 
-# 3. 同じ版なら何もしない（ログが増えない）
-n="$(wc -l < "$w/log")"; run; if [ "$(wc -l < "$w/log")" = "$n" ]; then ok "同じ版では何もしない"; else ng "同じ版で置き直した"; fi
+# 3. 同じ版なら何もしない（秒をまたいでも、ログが増えず、ファイルの時刻も変わらない）
+n="$(wc -l < "$w/log")"; t0="$(ls -l --time-style=+%s "$w/liveshare.bli.co.jp/index.html" 2>/dev/null || stat -f '%m' "$w/liveshare.bli.co.jp/index.html")"
+sleep 1.1; run
+t1="$(ls -l --time-style=+%s "$w/liveshare.bli.co.jp/index.html" 2>/dev/null || stat -f '%m' "$w/liveshare.bli.co.jp/index.html")"
+if [ "$(wc -l < "$w/log")" = "$n" ] && [ "$t0" = "$t1" ]; then ok "同じ版では何もしない"; else ng "同じ版で置き直した"; fi
 
 # 4. main が進んだら置き直す
 echo '<p>v2</p>' > index.html && git commit -qam v2 && git push -q origin main

@@ -46,14 +46,16 @@ git archive -o "$tmp/main.tar" "$sha"
 tar -x -f "$tmp/main.tar" -C "$src"
 [ -z "$(find "$src" -type l)" ] || fail "シンボリックリンクがある（公開の外のファイルを出してしまうことがある）"
 [ -f "$src/deploy/htaccess" ] || fail "deploy/htaccess が無い"
-# （rsync は、1 つでも写せなければ失敗で終わるので、欠けたまま置くことはない）
-rsync -rl --exclude '/deploy' --exclude '.*' --exclude '/default_page.png' "$src/" "$site/"
+# （rsync は、1 つでも写せなければ失敗で終わるので、欠けたまま置くことはない。時刻はコミットの時刻のまま写す）
+rsync -rlt --exclude '/deploy' --exclude '.*' --exclude '/default_page.png' "$src/" "$site/"
 cp -p "$src/deploy/htaccess" "$site/.htaccess"
 [ -f "$site/index.html" ] || fail "index.html が無い"
 
 # 置き場をそろえる。サーバーが置いた物（SSL の確認用・PHP の設定・初期のページの画像）は残す。
-# 置き場の中のリンクは、作った中身（リンクを含まない）で置き換わる。時刻もそろえる（-t。コミットの時刻になるので、変わっていない回は何も出ない）
-changes="$(rsync -rlpti --checksum --delete --chmod=Du=rwx,Dgo=x,Fu=rw,Fgo=r \
+# 置き場の中のリンクは、作った中身（リンクを含まない）で置き換わる。
+# ファイルの時刻もそろえる（-t。コミットの時刻なので、変わっていない回は何も出ず、Last-Modified も変わらない）。フォルダの時刻は見ない（-O）。
+# 送り終えてから、まとめて差し替え・削除する（--delay-updates・--delete-delay。途中で失敗したら、前の版が残る）
+changes="$(rsync -rlptiO --checksum --delay-updates --delete-delay --chmod=Du=rwx,Dgo=x,Fu=rw,Fgo=r \
   --exclude '/.well-known' --exclude '/.user.ini' --exclude '/default_page.png' \
   "$site/" "$SITE_DIR/")"
 if [ -n "$changes" ]; then
