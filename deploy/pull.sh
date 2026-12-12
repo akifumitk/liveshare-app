@@ -40,8 +40,10 @@ if [ "$sha" = "$deployed" ] && [ "${1:-}" != "force" ] && [ -f "$SITE_DIR/.htacc
   missing=no
   # ファイル名は NUL 区切りで読む（日本語などの名前が、引用符つきで出てこないように）
   while IFS= read -r -d '' f; do
-    case "/$f" in /deploy/* | */.*) continue ;; esac
-    [ -e "$SITE_DIR/$f" ] || { missing=yes; break; }
+    # 出さない物（下の rsync と同じ：deploy/・「.」で始まる物・サーバーに任せる default_page.png）は見ない
+    case "/$f" in /deploy/* | */.* | /default_page.png) continue ;; esac
+    # ふつうのファイルとして在ること（同じ名前のフォルダやリンクに替わっていたら、置き直す）
+    if [ ! -f "$SITE_DIR/$f" ] || [ -L "$SITE_DIR/$f" ]; then missing=yes; break; fi
   done < <(git ls-tree -r -z --name-only "$sha")
   [ "$missing" = yes ] || exit 0
 fi
@@ -50,16 +52,16 @@ fail() { echo "$(date '+%F %T') 置かなかった（${sha:0:7}）：$1" >&2; ex
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 # 作業ツリーは使わず、コミットの中身だけを取り出す（手で置いた物や、消し忘れた物を出さないため）
-git archive "$sha" | tar -x -C "$tmp"
-[ -z "$(find "$tmp" -type l)" ] || fail "シンボリックリンクがある（公開の外のファイルを出してしまうことがある）"
-[ -f "$tmp/deploy/htaccess" ] || fail "deploy/htaccess が無い"
-site="$tmp/.site"
-mkdir "$site"
-# deploy/ と「.」で始まる物（.github・.gitignore など）は出さない
+src="$tmp/src"
+site="$tmp/site"
+mkdir "$src" "$site"
+git archive "$sha" | tar -x -C "$src"
+[ -z "$(find "$src" -type l)" ] || fail "シンボリックリンクがある（公開の外のファイルを出してしまうことがある）"
+[ -f "$src/deploy/htaccess" ] || fail "deploy/htaccess が無い"
+# deploy/ と、どの階層でも「.」で始まる物（.github・.gitignore・.gitkeep など）と、サーバーに任せる default_page.png は出さない
 # （rsync は、1 つでも写せなければ失敗で終わるので、欠けたまま置くことはない）
-rsync -rl --exclude '/deploy' --exclude '/.*' "$tmp/" "$site/"
-[ -z "$(find "$site" -mindepth 1 -name '.*')" ] || fail "「.」で始まるファイルが、下の階層にある"
-cp -p "$tmp/deploy/htaccess" "$site/.htaccess"
+rsync -rl --exclude '/deploy' --exclude '.*' --exclude '/default_page.png' "$src/" "$site/"
+cp -p "$src/deploy/htaccess" "$site/.htaccess"
 [ -f "$site/index.html" ] || fail "index.html が無い"
 
 rm -f "$STATE_FILE" # 置いている途中で失敗したら、次の 1 分で置き直す

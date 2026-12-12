@@ -68,6 +68,19 @@ echo '<p>ja</p>' > 'お知らせ.html' && git add 'お知らせ.html' && git com
 run; n="$(wc -l < "$w/log")"; run
 if [ -f "$w/liveshare.bli.co.jp/お知らせ.html" ] && [ "$(wc -l < "$w/log")" = "$n" ]; then ok "日本語の名前のファイルでも、同じ版では何もしない"; else ng "日本語の名前で置き直しが続く"; fi
 
+# 5f. 下の階層の「.」で始まる物・.site・default_page.png があっても止まらず、それらは出さず、ほかは出す
+mkdir -p assets .site && echo x > assets/.gitkeep && echo '<p>img</p>' > assets/a.html && echo x > .site/x && echo png > default_page.png
+git add -A && git commit -qm dots && git push -q origin main
+run
+if [ -f "$w/liveshare.bli.co.jp/assets/a.html" ] && [ ! -e "$w/liveshare.bli.co.jp/assets/.gitkeep" ] && [ ! -e "$w/liveshare.bli.co.jp/.site" ] &&
+  [ "$(cat "$w/liveshare.bli.co.jp/default_page.png")" = keep ]; then ok "隠しファイルなどは出さず、ほかは出す"; else ng "隠しファイルなどの扱いが違う"; fi
+n="$(wc -l < "$w/log")"; run
+if [ "$(wc -l < "$w/log")" = "$n" ]; then ok "default_page.png があっても、同じ版では何もしない"; else ng "default_page.png で置き直しが続く"; fi
+
+# 5g. 公開したファイルが同じ名前のフォルダに替わったら、置き直す
+rm "$w/liveshare.bli.co.jp/style.css" && mkdir "$w/liveshare.bli.co.jp/style.css"
+run; if [ -f "$w/liveshare.bli.co.jp/style.css" ]; then ok "フォルダに替わったら置き直す"; else ng "フォルダのまま"; fi
+
 # 6. シンボリックリンクがある版は置かない（前の版のまま・失敗で終わる・次の 1 分でまた試す）
 ln -s /etc/passwd leak.html && git add leak.html && git commit -qm link && git push -q origin main
 if run 2>/dev/null; then ng "リンクのある版で成功した"; fi
