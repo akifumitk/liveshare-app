@@ -80,9 +80,11 @@ if [ "$(cat "$site/index.html")" = '<p>index v3</p>' ] && [ -z "$(find "$site" -
 run
 
 # 7. 置き場がリンク・置き先がフォルダなら、その先や中へは置かずに止まる
+echo '<p>index v5</p>' > index.html && push v5
 rm "$site/style.css" && mkdir "$site/style.css"
 if run 2>/dev/null; then ng "フォルダの置き先で成功した"; fi
 [ -z "$(ls -A "$site/style.css")" ] || ng "フォルダの中へ置いた"
+[ "$(cat "$site/index.html")" = '<p>index v4</p>' ] || ng "置き先にフォルダがあるのに、ほかのページを先に置いた"
 rmdir "$site/style.css" && run
 mv "$site" "$w/site-real" && mkdir "$w/elsewhere" && ln -s "$w/elsewhere" "$site"
 if run 2>/dev/null; then ng "リンクの置き場で成功した"; fi

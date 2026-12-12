@@ -41,12 +41,15 @@ tmp="$(mktemp -d)"
 t=""
 trap 'rm -rf "$tmp"; if [ -n "$t" ]; then rm -f "$t"; fi' EXIT
 
-# 先に、一覧のファイルをすべて取り出して確かめる（1 つでも欠けていたら、何も置かない）
+# 先に、一覧のファイルをすべて取り出し、置き先とあわせて確かめる（1 つでも引っかかったら、何も置かない）
 for i in "${!FILES[@]}"; do
   from="${FILES[$i]% *}"
   mode="$(git ls-tree "$sha" -- "$from" | cut -d' ' -f1)"
   [ "$mode" = 100644 ] || [ "$mode" = 100755 ] || fail "$from が無いか、ふつうのファイルでない（${sha:0:7}）"
   git cat-file blob "$sha:$from" > "$tmp/$i"
+  # 置き先が、リンクでないフォルダになっていたら、何も置かずに止まる（rename で置き換えられないため）
+  dest="$SITE_DIR/${FILES[$i]#* }"
+  if [ -d "$dest" ] && [ ! -L "$dest" ]; then fail "置き先がフォルダになっている：$dest"; fi
 done
 
 changed=no
